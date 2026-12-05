@@ -107,12 +107,14 @@ window.addEventListener('online', pushAll);
 const DEF_CFG = {renda: {valor: 0, diaSalario: 5}, cartao: {limite: 0, fecha: 1, vence: 10}, corteGasto: 150, habitos: [], categorias: ['Comer fora','Mercado','Transporte','Apostas','Lazer','Assinaturas','Contas','Saúde','Pessoas','Compras','Outros'],
   limites: [], assinaturas: [], parcelas: [], emprestimos: [], metas: [], antimetas: [], decisoes: [], naoSugerir: [], links: {claude: 'https://claude.ai/new'}};
 const DEF_TREINO = {plano: null, registros: []};
-const P = {estudo: 'data/estudo.json', cfg: 'data/config.json', treino: 'data/treino.json', caixa: 'data/caixa.json', dias: m => `data/dias/${m}.json`, fin: m => `data/financas/${m}.json`};
+const P = {banco: 'data/banco.json', estudo: 'data/estudo.json', cfg: 'data/config.json', treino: 'data/treino.json', caixa: 'data/caixa.json', dias: m => `data/dias/${m}.json`, fin: m => `data/financas/${m}.json`};
 const cfg = () => data(P.cfg, DEF_CFG);
 const treino = () => data(P.treino, DEF_TREINO);
 const caixa = () => data(P.caixa, {itens: []});
 const habs = () => (cfg().habitos || []).filter(h => !h.del);
 const estudo = () => data(P.estudo, null);
+const banco = () => data(P.banco, null);
+const quando = iso => { if (!iso) return ''; const d = new Date(iso); return `${d.getDate()}/${pad(d.getMonth() + 1)} às ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const diasM = m => data(P.dias(m), {dias: {}});
 const finM = m => data(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []});
 function dia(d) {
@@ -186,8 +188,12 @@ const diasAte = (a, b) => Math.max(1, Math.round((parseD(b) - parseD(a)) / 864e5
 function livreInfo() {
   const m = monthOf(today()), f = finM(m);
   if (f.saldoConta == null) return null;
-  const livre = f.saldoConta - (f.faturaAberta || 0); const ps = proximoSalario(today());
-  return {livre, ps, porDia: livre / diasAte(today(), ps)};
+  const ps = proximoSalario(today());
+  // fatura que só vence depois do próximo salário não sai do dinheiro de agora
+  const vence = f.bancoEm && banco()?.cartoes?.[0]?.vence;
+  const depois = vence && vence > ps;
+  const livre = f.saldoConta - (depois ? 0 : (f.faturaAberta || 0));
+  return {livre, ps, porDia: livre / diasAte(today(), ps), faturaDepois: depois ? vence : null};
 }
 function dividas() {
   const c = cfg(); let restante = 0, pago = 0, conhecido = true;
@@ -223,7 +229,7 @@ function resumo(tab) {
     const e = estudo(); if (e) { L.push(`Estudo hoje (Base PRF): ${(e.agenda?.[t] || []).map(x => (x.feito ? '[x] ' : '[ ] ') + x.c).join('; ') || 'nada'}`); L.push(`Semana: ${e.semana?.feitos}/${e.semana?.previstos} blocos · teoria ${e.progresso?.pct}% · erros para revisar hoje ${e.erros?.revisarHoje}`); } }
   if (tab === 'treino') { const ph = planoHoje(); L.push(`Plano: ${treino().plano?.nome || '—'}, semana ${ph?.sem} (${ph?.fase?.nome || ''})`); L.push(`Treinos nesta semana: ${treinosSemana()} de 5`);
     regs().slice(0, 6).forEach(r => L.push(`${dateShort(r.data)} ${r.nome || r.treino}: ${(r.ex || []).filter(e => e.carga != null).map(e => `${e.n} ${e.carga}kg x${e.reps || '?'}`).join(', ')} · sobraram ${r.sobra ?? '—'} · cansaço ${r.cansaco ?? '—'}`)); }
-  if (tab === 'dinheiro') { const f = finM(m); const li = livreInfo(); L.push(`Renda: ${brl(c.renda.valor)} (dia ${c.renda.diaSalario}). Na conta: ${brl(f.saldoConta)}. Fatura aberta: ${brl(f.faturaAberta)}. Livre: ${li ? brl(li.livre) : '—'}`);
+  if (tab === 'dinheiro') { const f = finM(m); const li = livreInfo(); L.push(`Renda: ${brl(c.renda.valor)} (dia ${c.renda.diaSalario}). Na conta: ${brl(f.saldoConta)}. Fatura aberta: ${brl(f.faturaAberta)}.${banco() ? ` Pelo banco (${quando(banco().atualizado)}): guardado ${brl(banco().totais.guardado)}, empréstimos devendo ${brl(banco().totais.emprestimosDevendo)}.` : ''} Livre: ${li ? brl(li.livre) : '—'}`);
     c.limites.forEach(l => L.push(`${l.cat}: ${brl(somaCat(m, l.cat))} de ${brl(l.teto)}`));
     const dv = dividas(); L.push(`Dívidas restantes: ${brl(dv.restante)}${dv.conhecido ? '' : ' (estimativa)'}`);
     L.push(`Últimos lançamentos: ${gastosMes(m).slice(-10).map(l => `${dateShort(l.data)} ${l.desc} ${brl(l.valor)} (${l.cat}, ${l.forma})`).join('; ')}`); }
@@ -334,6 +340,21 @@ function chart(nome) {
   <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de ${esc(nome)}"><polyline points="${pts.map((p, i) => `${X(i)},${Y(p.c)}`).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${pts.map((p, i) => `<circle cx="${X(i)}" cy="${Y(p.c)}" r="4" fill="var(--acc)"/>`).join('')}<text x="20" y="${H - 4}" font-size="11" fill="currentColor" opacity=".7">${dateShort(pts[0].d)}</text><text x="${W - 20}" y="${H - 4}" font-size="11" fill="currentColor" opacity=".7" text-anchor="end">${dateShort(pts[pts.length - 1].d)}</text></svg>`;
 }
 
+function bancoCard() {
+  const b = banco(); if (!b) return '';
+  return `<section class="card"><div class="row"><h2>Nos bancos</h2><span class="small">${quando(b.atualizado)}</span></div><div class="list">
+   ${b.contas.map(c => `<div class="li"><div class="grow"><div>${esc(c.banco)}</div><div class="small">conta</div></div><span class="num">${brl(c.saldo)}</span></div>`).join('')}
+   ${b.cartoes.map(c => `<div class="li"><div class="grow"><div>Cartão ${esc(c.banco)}${c.final ? ' ·' + esc(String(c.final).slice(-4)) : ''}</div><div class="small">${c.disponivel != null ? `disponível ${brl(c.disponivel)}${c.limite ? ' de ' + brl(c.limite) : ''}` : ''}${c.vence ? ` · vence ${dateShort(c.vence)}` : ''}</div></div><span class="num">−${brl(c.aPagar)}</span></div>`).join('')}
+   ${b.totais.guardado ? `<div class="li"><div class="grow"><div>Guardado</div><div class="small">cofrinhos e investimentos</div></div><span class="num">${brl(b.totais.guardado)}</span></div>` : ''}
+   ${b.totais.emprestimosDevendo ? `<a class="li" href="#dinheiro-dividas" style="color:inherit;text-decoration:none"><div class="grow"><div>Empréstimos</div><div class="small">saldo devedor no banco ›</div></div><span class="num">−${brl(b.totais.emprestimosDevendo)}</span></a>` : ''}
+  </div></section>`;
+}
+function bancoEmprestimos() {
+  const b = banco(); if (!b?.emprestimos?.length) return '';
+  return `<section class="card"><div class="row"><h2>No banco</h2><span class="small">Open Finance · ${quando(b.atualizado)}</span></div><div class="list">
+   ${b.emprestimos.map(e => `<div class="li"><div class="grow"><div>${esc(e.produto || 'Empréstimo')} · ${esc(e.banco)}</div><div class="small">${e.parcelas ? `${e.pagas ?? 0} de ${e.parcelas} pagas` : ''}${e.contratado ? ` · contratado ${brl(e.contratado)}` : ''}${e.cetAno ? ` · CET ${Math.round(e.cetAno)}% ao ano` : ''}${e.atrasadas ? ` · <b style="color:#B45309">${e.atrasadas} atrasada(s)</b>` : ''}</div></div><span class="num">${e.saldoDevedor != null ? brl(e.saldoDevedor) : '—'}</span></div>`).join('')}
+  </div><span class="small">Valor à direita = quanto falta para quitar hoje, segundo o banco.</span></section>`;
+}
 V.dinheiro = sub => {
   sub = sub || 'mes'; const c = cfg(), m = monthOf(today()), f = finM(m);
   const seg = `<nav class="seg">${[['mes', 'Mês'], ['metas', 'Metas'], ['dividas', 'Dívidas']].map(([k, n]) => `<a href="#dinheiro${k === 'mes' ? '' : '-' + k}" class="${sub === k ? 'on' : ''}">${n}</a>`).join('')}</nav>`;
@@ -347,6 +368,7 @@ V.dinheiro = sub => {
      <div class="grid2"><label class="field">Parcela (R$)<input type="number" inputmode="decimal" step="0.01" data-emp="${e.id}" data-k="parcela" value="${e.parcela ?? ''}"></label><label class="field">Nº de parcelas<input type="number" inputmode="numeric" data-emp="${e.id}" data-k="total" value="${e.total ?? ''}"></label></div>
      <div class="row"><span class="small">${e.parcela && e.total ? `Pagas ${e.pagas || 0} de ${e.total} · total ${brl(e.parcela * e.total)} por ${brl(e.recebido)}` : 'Recebeu ' + brl(e.recebido) + ' · ' + esc(e.obs || 'parcelas a confirmar')}</span>${e.parcela && e.total && (e.pagas || 0) < e.total ? `<button class="btn small ghost" data-act="paga" data-id="${e.id}">+1 paga</button>` : ''}</div></div>`).join('')}
     <p class="small" style="margin:0">Sobrou dinheiro? Adiantar o empréstimo mais caro dá desconto proporcional nos juros.</p></section>
+    ${bancoEmprestimos()}
     <section class="card"><h2>Parcelas do cartão</h2><div class="list">${c.parcelas.filter(p => p.restantes > 0).map(p => `<div class="li"><div class="grow"><div>${esc(p.nome)}</div><div class="small">faltam ${p.restantes} · até ${esc(p.ultima)}</div></div><span class="num">${brl(p.valor)}</span><button class="tag" data-act="parcela-paga" data-id="${p.id}">−1</button></div>`).join('') || '<p class="empty">Nenhuma.</p>'}</div></section>
     ${helpBtn('dinheiro', 'das suas finanças')}</main>`; }
   // mês
@@ -360,8 +382,9 @@ V.dinheiro = sub => {
   const assTot = c.assinaturas.reduce((a, s) => a + s.valor, 0);
   const entr = f.lancamentos.filter(l => l.tipo === 'entrada' && l.cat === 'Renda').reduce((a, l) => a + l.valor, 0); const sai = gastos.reduce((a, l) => a + l.valor, 0);
   return head + `<main class="wrap">${seg}
-  <section class="card acc"><span class="label">Livre até o próximo salário</span><span class="big">${li ? brl(Math.round(li.livre)) : '—'}</span><span class="small">${li ? `${brl(Math.floor(Math.max(0, li.porDia)))} por dia até ${dateShort(li.ps)}` : 'Informe o saldo e a fatura aberta'}</span>
-   <div class="grid2"><label class="field" style="color:#fff">Na conta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="saldoConta" value="${f.saldoConta ?? ''}"></label><label class="field" style="color:#fff">Fatura aberta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="faturaAberta" value="${f.faturaAberta ?? ''}"></label></div></section>
+  <section class="card acc"><span class="label">Livre até o próximo salário</span><span class="big">${li ? brl(Math.round(li.livre)) : '—'}</span><span class="small">${li ? `${brl(Math.floor(Math.max(0, li.porDia)))} por dia até ${dateShort(li.ps)}${li.faturaDepois ? ` · a fatura vence ${dateShort(li.faturaDepois)}, depois do salário` : ''}` : 'Informe o saldo e a fatura aberta'}</span>
+   <div class="grid2"><label class="field" style="color:#fff">Na conta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="saldoConta" value="${f.saldoConta ?? ''}"></label><label class="field" style="color:#fff">Fatura aberta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="faturaAberta" value="${f.faturaAberta ?? ''}"></label></div>${f.bancoEm ? `<span class="small">Atualizado pelo banco em ${quando(f.bancoEm)}</span>` : ''}</section>
+  ${bancoCard()}
   ${alertas.map(a => `<div class="alert">${a}</div>`).join('')}
   <section class="card"><h2>Limites do mês</h2>${c.limites.map(l => { const s = somaCat(m, l.cat), pc = Math.min(100, s / l.teto * 100); return `<div style="display:flex;flex-direction:column;gap:5px"><div class="row"><span>${esc(l.cat)}</span><span class="num"><b>${brl(s)}</b> / ${brl(l.teto)}</span></div><div class="bar"><i style="width:${pc}%;${pc >= 80 ? 'background:#B45309' : ''}"></i></div>${l.nota ? `<span class="small">${esc(l.nota)}</span>` : ''}</div>`; }).join('') || '<p class="empty">Sem limites definidos.</p>'}</section>
   <section class="card"><h2>Novo lançamento</h2><form data-form="lanc" style="display:flex;flex-direction:column;gap:10px">
@@ -371,7 +394,7 @@ V.dinheiro = sub => {
    <div class="grid2"><button class="btn" name="tipo" value="saida">Saída</button><button class="btn ghost" name="tipo" value="entrada">Entrada</button></div></form>
    <label class="btn ghost" style="display:grid;place-items:center;cursor:pointer">Importar extrato do PicPay (CSV)<input type="file" accept=".csv,text/csv" data-act="csv" hidden></label></section>
   <section class="card"><h2>Lançamentos</h2><div style="display:flex;gap:6px;flex-wrap:wrap">${['Todos', 'Pix', 'Débito', 'Crédito'].map(x => `<button class="chip ${filt === x ? 'on' : ''}" data-act="filtro" data-v="${x}">${x}</button>`).join('')}</div>
-   <div class="list">${lista.slice(0, state.mais ? 200 : 15).map(l => `<div class="li"><div class="grow"><div>${esc(l.desc)}</div><div class="small">${esc(l.forma)} · ${esc(l.cat)} · ${dateShort(l.data)}</div></div><span class="num" style="${l.tipo === 'entrada' ? 'color:#188038' : ''}">${l.tipo === 'entrada' ? '+' : ''}${brl(l.valor)}</span><button class="tag" data-act="lanc-del" data-id="${l.id}" aria-label="Apagar">✕</button></div>`).join('') || '<p class="empty">Nada neste mês.</p>'}</div>
+   <div class="list">${lista.slice(0, state.mais ? 200 : 15).map(l => `<div class="li"><div class="grow"><div>${esc(l.desc)}</div><div class="small">${esc(l.forma)} · ${esc(l.cat)} · ${dateShort(l.data)}${l.origem === 'banco' ? ` · ${esc(l.banco || 'banco')}` : ''}${l.pendente ? ' · pendente' : ''}</div></div><span class="num" style="${l.tipo === 'entrada' ? 'color:#188038' : ''}">${l.tipo === 'entrada' ? '+' : ''}${brl(l.valor)}</span><button class="tag" data-act="lanc-del" data-id="${l.id}" aria-label="Apagar">✕</button></div>`).join('') || '<p class="empty">Nada neste mês.</p>'}</div>
    ${lista.length > 15 && !state.mais ? '<button class="btn small ghost" data-act="mais">Ver todos</button>' : ''}</section>
   <section class="card"><div class="row"><h2>Cartão</h2><span class="small">fecha dia ${c.cartao.fecha} · vence dia ${c.cartao.vence}</span></div>
    <span class="label">Parcelas já comprometidas</span><div class="grid4">${mesesFut.map(x => `<div class="day" style="color:var(--ink)">${x.n}<b>${brl(Math.round(x.v))}</b></div>`).join('')}</div>
@@ -514,7 +537,7 @@ document.addEventListener('submit', async e => {
 // ---------- início ----------
 async function loadAll(force) {
   const m = monthOf(today()), mPrev = monthOf(addDays(today().slice(0, 8) + '01', -1));
-  await Promise.all([fetchFile(P.cfg, DEF_CFG), fetchFile(P.treino, DEF_TREINO), fetchFile(P.caixa, {itens: []}), fetchFile(P.estudo, null), fetchFile(P.dias(m), {dias: {}}), fetchFile(P.dias(mPrev), {dias: {}}), fetchFile(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []})]);
+  await Promise.all([fetchFile(P.cfg, DEF_CFG), fetchFile(P.treino, DEF_TREINO), fetchFile(P.caixa, {itens: []}), fetchFile(P.estudo, null), fetchFile(P.banco, null), fetchFile(P.dias(m), {dias: {}}), fetchFile(P.dias(mPrev), {dias: {}}), fetchFile(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []})]);
   setSync(conn() ? 'ok' : 'local', conn() ? 'Sincronizado' : 'Só neste aparelho: conecte em Ajustes');
   render(); pushAll();
 }
