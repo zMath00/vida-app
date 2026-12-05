@@ -185,15 +185,33 @@ const gastosMes = m => finM(m).lancamentos.filter(l => l.tipo === 'saida' && !l.
 const somaCat = (m, cat) => gastosMes(m).filter(l => l.cat === cat).reduce((a, l) => a + l.valor, 0);
 function proximoSalario(d) { const dia = cfg().renda.diaSalario || 5; const x = parseD(d); let p = new Date(x.getFullYear(), x.getMonth(), dia); if (p <= x) p = new Date(x.getFullYear(), x.getMonth() + 1, dia); return isoDate(p); }
 const diasAte = (a, b) => Math.max(1, Math.round((parseD(b) - parseD(a)) / 864e5));
+// próxima fatura do cartão (estimada): compras no crédito desde o último fechamento + parcelas do mês + assinaturas cobradas no cartão
+function faturaProx() {
+  const c = cfg(), fecha = c.cartao.fecha || 1, vDia = c.cartao.vence || 10, t = parseD(today());
+  let close = new Date(t.getFullYear(), t.getMonth(), fecha); if (close < t) close = new Date(t.getFullYear(), t.getMonth() + 1, fecha);
+  const prev = new Date(close.getFullYear(), close.getMonth() - 1, fecha);
+  let venc = new Date(close.getFullYear(), close.getMonth(), vDia); if (venc <= close) venc = new Date(close.getFullYear(), close.getMonth() + 1, vDia);
+  const ini = isoDate(prev), fim = isoDate(close), vence = isoDate(venc), vm = monthOf(vence), m = monthOf(today());
+  const compras = [...new Set([monthOf(ini), monthOf(fim)])].flatMap(mm => finM(mm).lancamentos)
+    .filter(l => !l.del && l.tipo === 'saida' && l.forma === 'Crédito' && l.data > ini && l.data <= fim).reduce((a, l) => a + l.valor, 0);
+  const parcelas = c.parcelas.filter(p => p.restantes > 0 && p.ultima >= vm && monthsBetween(m, vm) <= p.restantes).reduce((a, p) => a + p.valor, 0);
+  const assin = c.assinaturas.filter(s => !s.del && s.forma !== 'Pix' && s.dia).reduce((a, s) => {
+    const hits = [prev, close].map(d => isoDate(new Date(d.getFullYear(), d.getMonth(), s.dia))).filter(x => x > ini && x <= fim);
+    return a + (hits.length ? s.valor : 0);
+  }, 0);
+  return {total: compras + parcelas + assin, compras, parcelas, assin, vence, fecha: fim};
+}
+// limite do cartão em uso (o banco chama de "a pagar"; inclui parcelas futuras)
+const limiteUsado = () => banco()?.cartoes?.[0]?.aPagar ?? finM(monthOf(today())).faturaAberta;
 function livreInfo() {
   const m = monthOf(today()), f = finM(m);
   if (f.saldoConta == null) return null;
   const ps = proximoSalario(today());
   // fatura que só vence depois do próximo salário não sai do dinheiro de agora
-  const vence = f.bancoEm && banco()?.cartoes?.[0]?.vence;
-  const depois = vence && vence > ps;
-  const livre = f.saldoConta - (depois ? 0 : (f.faturaAberta || 0));
-  return {livre, ps, porDia: livre / diasAte(today(), ps), faturaDepois: depois ? vence : null};
+  const fp = faturaProx();
+  const depois = fp.vence > ps;
+  const livre = f.saldoConta - (depois ? 0 : fp.total);
+  return {livre, ps, porDia: livre / diasAte(today(), ps), faturaDepois: depois ? fp.vence : null};
 }
 function dividas() {
   const c = cfg(); let restante = 0, pago = 0, conhecido = true;
@@ -229,7 +247,7 @@ function resumo(tab) {
     const e = estudo(); if (e) { L.push(`Estudo hoje (Base PRF): ${(e.agenda?.[t] || []).map(x => (x.feito ? '[x] ' : '[ ] ') + x.c).join('; ') || 'nada'}`); L.push(`Semana: ${e.semana?.feitos}/${e.semana?.previstos} blocos · teoria ${e.progresso?.pct}% · erros para revisar hoje ${e.erros?.revisarHoje}`); } }
   if (tab === 'treino') { const ph = planoHoje(); L.push(`Plano: ${treino().plano?.nome || '—'}, semana ${ph?.sem} (${ph?.fase?.nome || ''})`); L.push(`Treinos nesta semana: ${treinosSemana()} de 5`);
     regs().slice(0, 6).forEach(r => L.push(`${dateShort(r.data)} ${r.nome || r.treino}: ${(r.ex || []).filter(e => e.carga != null).map(e => `${e.n} ${e.carga}kg x${e.reps || '?'}`).join(', ')} · sobraram ${r.sobra ?? '—'} · cansaço ${r.cansaco ?? '—'}`)); }
-  if (tab === 'dinheiro') { const f = finM(m); const li = livreInfo(); L.push(`Renda: ${brl(c.renda.valor)} (dia ${c.renda.diaSalario}). Na conta: ${brl(f.saldoConta)}. Fatura aberta: ${brl(f.faturaAberta)}.${banco() ? ` Pelo banco (${quando(banco().atualizado)}): guardado ${brl(banco().totais.guardado)}, empréstimos devendo ${brl(banco().totais.emprestimosDevendo)}.` : ''} Livre: ${li ? brl(li.livre) : '—'}`);
+  if (tab === 'dinheiro') { const f = finM(m); const li = livreInfo(); L.push(`Renda: ${brl(c.renda.valor)} (dia ${c.renda.diaSalario}). Na conta: ${brl(f.saldoConta)}. Limite usado no cartão: ${brl(limiteUsado())}. Próxima fatura (estimada): ${brl(faturaProx().total)}, vence ${dateShort(faturaProx().vence)}.${banco() ? ` Pelo banco (${quando(banco().atualizado)}): guardado ${brl(banco().totais.guardado)}, empréstimos devendo ${brl(banco().totais.emprestimosDevendo)}.` : ''} Livre: ${li ? brl(li.livre) : '—'}`);
     c.limites.forEach(l => L.push(`${l.cat}: ${brl(somaCat(m, l.cat))} de ${brl(l.teto)}`));
     const dv = dividas(); L.push(`Dívidas restantes: ${brl(dv.restante)}${dv.conhecido ? '' : ' (estimativa)'}`);
     L.push(`Últimos lançamentos: ${gastosMes(m).slice(-10).map(l => `${dateShort(l.data)} ${l.desc} ${brl(l.valor)} (${l.cat}, ${l.forma})`).join('; ')}`); }
@@ -344,7 +362,7 @@ function bancoCard() {
   const b = banco(); if (!b) return '';
   return `<section class="card"><div class="row"><h2>Nos bancos</h2><span class="small">${quando(b.atualizado)}</span></div><div class="list">
    ${b.contas.map(c => `<div class="li"><div class="grow"><div>${esc(c.banco)}</div><div class="small">conta</div></div><span class="num">${brl(c.saldo)}</span></div>`).join('')}
-   ${b.cartoes.map(c => `<div class="li"><div class="grow"><div>Cartão ${esc(c.banco)}${c.final ? ' ·' + esc(String(c.final).slice(-4)) : ''}</div><div class="small">${c.disponivel != null ? `disponível ${brl(c.disponivel)}${c.limite ? ' de ' + brl(c.limite) : ''}` : ''}${c.vence ? ` · vence ${dateShort(c.vence)}` : ''}</div></div><span class="num">−${brl(c.aPagar)}</span></div>`).join('')}
+   ${b.cartoes.map(c => `<div class="li"><div class="grow"><div>Cartão ${esc(c.banco)}${c.final ? ' ·' + esc(String(c.final).slice(-4)) : ''}</div><div class="small">limite usado${c.disponivel != null ? ` · disponível ${brl(c.disponivel)}${c.limite ? ' de ' + brl(c.limite) : ''}` : ''}</div></div><span class="num">−${brl(c.aPagar)}</span></div>`).join('')}
    ${b.totais.guardado ? `<div class="li"><div class="grow"><div>Guardado</div><div class="small">cofrinhos e investimentos</div></div><span class="num">${brl(b.totais.guardado)}</span></div>` : ''}
    ${b.totais.emprestimosDevendo ? `<a class="li" href="#dinheiro-dividas" style="color:inherit;text-decoration:none"><div class="grow"><div>Empréstimos</div><div class="small">saldo devedor no banco ›</div></div><span class="num">−${brl(b.totais.emprestimosDevendo)}</span></a>` : ''}
   </div></section>`;
@@ -379,11 +397,11 @@ V.dinheiro = sub => {
   gastos.filter(l => l.valor >= (c.corteGasto || 150) && !['Fatura do cartão', 'Pessoas'].includes(l.cat)).slice(-2).forEach(l => alertas.push(`Gasto acima de ${brl(c.corteGasto)}: ${esc(l.desc)} (${brl(l.valor)}).`));
   const filt = state.filtro || 'Todos'; const lista = f.lancamentos.filter(l => !l.del && (filt === 'Todos' || l.forma === filt)).sort((a, b) => (b.data + (b.hora || '')).localeCompare(a.data + (a.hora || '')));
   const mesesFut = [1, 2, 3, 4].map(k => { const d = new Date(parseD(today()).getFullYear(), parseD(today()).getMonth() + k, 1); const mm = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; return {n: MES[d.getMonth()].slice(0, 3), v: c.parcelas.filter(p => p.restantes > 0 && p.ultima >= mm && monthsBetween(m, mm) <= p.restantes).reduce((a, p) => a + p.valor, 0)}; });
-  const assTot = c.assinaturas.reduce((a, s) => a + s.valor, 0);
+  const assAtivas = c.assinaturas.filter(s => !s.del); const assTot = assAtivas.reduce((a, s) => a + s.valor, 0);
   const entr = f.lancamentos.filter(l => l.tipo === 'entrada' && l.cat === 'Renda').reduce((a, l) => a + l.valor, 0); const sai = gastos.reduce((a, l) => a + l.valor, 0);
   return head + `<main class="wrap">${seg}
-  <section class="card acc"><span class="label">Livre até o próximo salário</span><span class="big">${li ? brl(Math.round(li.livre)) : '—'}</span><span class="small">${li ? `${brl(Math.floor(Math.max(0, li.porDia)))} por dia até ${dateShort(li.ps)}${li.faturaDepois ? ` · a fatura vence ${dateShort(li.faturaDepois)}, depois do salário` : ''}` : 'Informe o saldo e a fatura aberta'}</span>
-   <div class="grid2"><label class="field" style="color:#fff">Na conta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="saldoConta" value="${f.saldoConta ?? ''}"></label><label class="field" style="color:#fff">Fatura aberta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="faturaAberta" value="${f.faturaAberta ?? ''}"></label></div>${f.bancoEm ? `<span class="small">Atualizado pelo banco em ${quando(f.bancoEm)}</span>` : ''}</section>
+  <section class="card acc"><span class="label">Livre até o próximo salário</span><span class="big">${li ? brl(Math.round(li.livre)) : '—'}</span><span class="small">${li ? `${brl(Math.floor(Math.max(0, li.porDia)))} por dia até ${dateShort(li.ps)}${li.faturaDepois ? ` · a fatura vence ${dateShort(li.faturaDepois)}, depois do salário` : ''}` : 'Informe o saldo da conta'}</span>
+   <div class="grid2"><label class="field" style="color:#fff">Na conta (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="saldoConta" value="${f.saldoConta ?? ''}"></label><label class="field" style="color:#fff">Limite usado no cartão (R$)<input type="number" inputmode="decimal" step="0.01" data-fin="faturaAberta" value="${f.faturaAberta ?? ''}"></label></div>${f.bancoEm ? `<span class="small">Atualizado pelo banco em ${quando(f.bancoEm)}</span>` : ''}</section>
   ${bancoCard()}
   ${alertas.map(a => `<div class="alert">${a}</div>`).join('')}
   <section class="card"><h2>Limites do mês</h2>${c.limites.map(l => { const s = somaCat(m, l.cat), pc = Math.min(100, s / l.teto * 100); return `<div style="display:flex;flex-direction:column;gap:5px"><div class="row"><span>${esc(l.cat)}</span><span class="num"><b>${brl(s)}</b> / ${brl(l.teto)}</span></div><div class="bar"><i style="width:${pc}%;${pc >= 80 ? 'background:#B45309' : ''}"></i></div>${l.nota ? `<span class="small">${esc(l.nota)}</span>` : ''}</div>`; }).join('') || '<p class="empty">Sem limites definidos.</p>'}</section>
@@ -397,10 +415,12 @@ V.dinheiro = sub => {
    <div class="list">${lista.slice(0, state.mais ? 200 : 15).map(l => `<div class="li"><div class="grow"><div>${esc(l.desc)}</div><div class="small">${esc(l.forma)} · ${esc(l.cat)} · ${dateShort(l.data)}${l.origem === 'banco' ? ` · ${esc(l.banco || 'banco')}` : ''}${l.pendente ? ' · pendente' : ''}</div></div><span class="num" style="${l.tipo === 'entrada' ? 'color:#188038' : ''}">${l.tipo === 'entrada' ? '+' : ''}${brl(l.valor)}</span><button class="tag" data-act="lanc-del" data-id="${l.id}" aria-label="Apagar">✕</button></div>`).join('') || '<p class="empty">Nada neste mês.</p>'}</div>
    ${lista.length > 15 && !state.mais ? '<button class="btn small ghost" data-act="mais">Ver todos</button>' : ''}</section>
   <section class="card"><div class="row"><h2>Cartão</h2><span class="small">fecha dia ${c.cartao.fecha} · vence dia ${c.cartao.vence}</span></div>
+   ${(() => { const fp = faturaProx(); return `<div class="li"><div class="grow"><div>Próxima fatura · vence ${dateShort(fp.vence)}</div><div class="small">estimada: parcelas ${brl(Math.round(fp.parcelas))} · assinaturas ${brl(Math.round(fp.assin))} · compras até ${dateShort(fp.fecha)} ${brl(Math.round(fp.compras))}</div></div><span class="num">${brl(Math.round(fp.total))}</span></div>`; })()}
+   ${limiteUsado() != null ? `<div class="li"><div class="grow"><div>Limite usado</div><div class="small">inclui as parcelas futuras${c.cartao.limite ? ` · limite ${brl(c.cartao.limite)}` : ''}</div></div><span class="num">${brl(limiteUsado())}</span></div>` : ''}
    <span class="label">Parcelas já comprometidas</span><div class="grid4">${mesesFut.map(x => `<div class="day" style="color:var(--ink)">${x.n}<b>${brl(Math.round(x.v))}</b></div>`).join('')}</div>
    <div class="list">${c.parcelas.filter(p => p.restantes > 0).map(p => `<div class="li"><div class="grow"><div>${esc(p.nome)}</div><div class="small">faltam ${p.restantes} · até ${esc(p.ultima)}</div></div><span class="num">${brl(p.valor)}</span></div>`).join('')}</div></section>
-  <section class="card"><div class="row"><h2>Assinaturas</h2><span class="num">${brl(assTot)}/mês</span></div><span class="small">${brl(Math.round(assTot * 12))} por ano${c.renda.valor ? ` · ${Math.round(assTot / c.renda.valor * 100)}% da renda` : ''}</span>
-   <div class="list">${c.assinaturas.map(s => `<div class="li"><div class="grow"><div>${esc(s.nome)}</div><div class="small">dia ${s.dia} · ${brl(Math.round(s.valor * 12))}/ano</div></div><span class="num">${brl(s.valor)}</span></div>`).join('')}</div></section>
+  <section class="card"><div class="row"><h2>Assinaturas e contas fixas</h2><span class="num">${brl(assTot)}/mês</span></div><span class="small">${brl(Math.round(assTot * 12))} por ano${c.renda.valor ? ` · ${Math.round(assTot / c.renda.valor * 100)}% da renda` : ''}</span>
+   <div class="list">${assAtivas.map(s => `<div class="li"><div class="grow"><div>${esc(s.nome)}</div><div class="small">dia ${s.dia}${s.forma === 'Pix' ? ' · fora do cartão' : ''} · ${brl(Math.round(s.valor * 12))}/ano</div></div><span class="num">${brl(s.valor)}</span></div>`).join('')}</div></section>
   <details class="card"><summary>Fechamento do mês</summary><div class="list">
    <div class="li"><span class="grow">Renda recebida</span><span class="num">${brl(entr)}</span></div>
    <div class="li"><span class="grow">Saídas registradas (sem cartão)</span><span class="num">${brl(Math.round(sai))}</span></div>
