@@ -352,7 +352,7 @@ function bancoCard() {
 function bancoEmprestimos() {
   const b = banco(); if (!b?.emprestimos?.length) return '';
   return `<section class="card"><div class="row"><h2>No banco</h2><span class="small">Open Finance · ${quando(b.atualizado)}</span></div><div class="list">
-   ${b.emprestimos.map(e => `<div class="li"><div class="grow"><div>${esc(e.produto || 'Empréstimo')} · ${esc(e.banco)}</div><div class="small">${e.parcelas ? `${e.pagas ?? 0} de ${e.parcelas} pagas` : ''}${e.contratado ? ` · contratado ${brl(e.contratado)}` : ''}${e.cetAno ? ` · CET ${Math.round(e.cetAno)}% ao ano` : ''}${e.atrasadas ? ` · <b style="color:#B45309">${e.atrasadas} atrasada(s)</b>` : ''}</div></div><span class="num">${e.saldoDevedor != null ? brl(e.saldoDevedor) : '—'}</span></div>`).join('')}
+   ${b.emprestimos.filter(e => e.saldoDevedor !== 0).map(e => `<div class="li"><div class="grow"><div>${esc(e.produto || 'Empréstimo')} · ${esc(e.banco)}</div><div class="small">${e.parcelas ? `${e.pagas ?? 0} de ${e.parcelas} pagas` : ''}${e.contratado ? ` · contratado ${brl(e.contratado)}` : ''}${e.cetAno ? ` · CET ${Math.round(e.cetAno < 5 ? e.cetAno * 100 : e.cetAno)}% ao ano` : ''}${e.atrasadas ? ` · <b style="color:#B45309">${e.atrasadas} atrasada(s)</b>` : ''}</div></div><span class="num">${e.saldoDevedor != null ? brl(e.saldoDevedor) : '—'}</span></div>`).join('')}
   </div><span class="small">Valor à direita = quanto falta para quitar hoje, segundo o banco.</span></section>`;
 }
 V.dinheiro = sub => {
