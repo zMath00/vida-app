@@ -68,10 +68,10 @@ async function fetchFile(path, def) {
       if (r.data != null) { f.data = f.dirty ? merge(f.data, r.data) : r.data; f.sha = r.sha; }
     } catch (e) { setSync('erro', 'Sem conexão com o GitHub'); }
   }
-  if (f.data == null) f.data = structuredClone(def);
+  if (f.data == null && def != null) f.data = structuredClone(def);
   persist(path); return f.data;
 }
-function data(path, def) { const f = fileLoadLocal(path); if (f.data == null) { f.data = structuredClone(def); persist(path); } return f.data; }
+function data(path, def) { const f = fileLoadLocal(path); if (f.data == null && def != null) { f.data = structuredClone(def); persist(path); } return f.data; }
 let pushTimer = null;
 function save(path, msg) {
   const f = fileLoadLocal(path); f.dirty = true; if (msg && !f.msgs.includes(msg)) f.msgs.push(msg); persist(path);
@@ -107,10 +107,12 @@ window.addEventListener('online', pushAll);
 const DEF_CFG = {renda: {valor: 0, diaSalario: 5}, cartao: {limite: 0, fecha: 1, vence: 10}, corteGasto: 150, habitos: [], categorias: ['Comer fora','Mercado','Transporte','Apostas','Lazer','Assinaturas','Contas','Saúde','Pessoas','Compras','Outros'],
   limites: [], assinaturas: [], parcelas: [], emprestimos: [], metas: [], antimetas: [], decisoes: [], naoSugerir: [], links: {claude: 'https://claude.ai/new'}};
 const DEF_TREINO = {plano: null, registros: []};
-const P = {cfg: 'data/config.json', treino: 'data/treino.json', caixa: 'data/caixa.json', dias: m => `data/dias/${m}.json`, fin: m => `data/financas/${m}.json`};
+const P = {estudo: 'data/estudo.json', cfg: 'data/config.json', treino: 'data/treino.json', caixa: 'data/caixa.json', dias: m => `data/dias/${m}.json`, fin: m => `data/financas/${m}.json`};
 const cfg = () => data(P.cfg, DEF_CFG);
 const treino = () => data(P.treino, DEF_TREINO);
 const caixa = () => data(P.caixa, {itens: []});
+const habs = () => (cfg().habitos || []).filter(h => !h.del);
+const estudo = () => data(P.estudo, null);
 const diasM = m => data(P.dias(m), {dias: {}});
 const finM = m => data(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []});
 function dia(d) {
@@ -217,8 +219,8 @@ function resumo(tab) {
   const t = today(), d = getDia(t) || {}, c = cfg(), m = monthOf(t), L = [`Resumo do meu app (${dateShort(t)}), aba ${tab}:`];
   if (tab === 'hoje') { L.push(`Prioridades: ${(d.prioridades || []).filter(p => p.texto).map(p => (p.feito ? '[x] ' : '[ ] ') + p.texto).join('; ') || 'nenhuma'}`);
     const s = sonoH(d.checkin); L.push(`Sono: ${s ? hm(s) : '—'} · energia ${d.checkin?.energia || '—'}/5`);
-    L.push(`Hábitos: ${c.habitos.map(h => `${h.nome} ${d.habitos?.[h.id] ? 'feito' : 'não'} (${streak(h.id)} dias)`).join('; ')}`);
-    L.push(`Estudo: ${d.estudo?.tempo || '—'} · acertos ${d.estudo?.acertos || '—'}`); }
+    L.push(`Hábitos: ${habs().map(h => `${h.nome} ${d.habitos?.[h.id] ? 'feito' : 'não'} (${streak(h.id)} dias)`).join('; ')}`);
+    const e = estudo(); if (e) { L.push(`Estudo hoje (Base PRF): ${(e.agenda?.[t] || []).map(x => (x.feito ? '[x] ' : '[ ] ') + x.c).join('; ') || 'nada'}`); L.push(`Semana: ${e.semana?.feitos}/${e.semana?.previstos} blocos · teoria ${e.progresso?.pct}% · erros para revisar hoje ${e.erros?.revisarHoje}`); } }
   if (tab === 'treino') { const ph = planoHoje(); L.push(`Plano: ${treino().plano?.nome || '—'}, semana ${ph?.sem} (${ph?.fase?.nome || ''})`); L.push(`Treinos nesta semana: ${treinosSemana()} de 5`);
     regs().slice(0, 6).forEach(r => L.push(`${dateShort(r.data)} ${r.nome || r.treino}: ${(r.ex || []).filter(e => e.carga != null).map(e => `${e.n} ${e.carga}kg x${e.reps || '?'}`).join(', ')} · sobraram ${r.sobra ?? '—'} · cansaço ${r.cansaco ?? '—'}`)); }
   if (tab === 'dinheiro') { const f = finM(m); const li = livreInfo(); L.push(`Renda: ${brl(c.renda.valor)} (dia ${c.renda.diaSalario}). Na conta: ${brl(f.saldoConta)}. Fatura aberta: ${brl(f.faturaAberta)}. Livre: ${li ? brl(li.livre) : '—'}`);
@@ -239,6 +241,18 @@ const helpBtn = (tab, what) => `<button class="help" data-act="ajuda" data-tab="
 const gear = `<button class="icon-btn" data-act="go" data-to="ajustes" aria-label="Ajustes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>`;
 const banner = (title, sub, extra = '') => `<header class="banner"><div><p>${esc(sub)}</p><h1>${esc(title)}</h1><div class="sync" id="sync">${syncHtml()}</div></div><div style="display:flex;gap:8px">${extra}${gear}</div></header>`;
 
+function estudoCard(t) {
+  const e = estudo(), c = cfg(), hm2 = m => `${Math.floor(m / 60)}h${pad(m % 60)}`;
+  const link = `<a class="btn" href="${esc(c.links?.estudos || '#')}" target="_blank" rel="noopener" style="background:#FACC15;color:#1A1400;display:grid;place-items:center;text-decoration:none">Abrir Base PRF</a>`;
+  if (!e) return `<span class="label" style="color:#BFDBFE">Estudo de hoje</span><p style="margin:0">Os dados do Base PRF chegam aqui toda noite.</p>${link}`;
+  const hoje = e.agenda?.[t] || [];
+  const upd = e.atualizado ? new Date(e.atualizado) : null;
+  return `<div class="row"><span class="label" style="color:#BFDBFE">Estudo de hoje · Base PRF</span><span class="small" style="color:#BFDBFE">${upd ? 'atualizado ' + dateShort(isoDate(upd)) + ' ' + pad(upd.getHours()) + ':' + pad(upd.getMinutes()) : ''}</span></div>
+   <div class="list">${hoje.map(x => `<div class="li" style="border-color:rgba(255,255,255,.15);min-height:44px"><span style="width:22px;flex:none">${x.feito ? '✓' : '○'}</span><div class="grow"><div style="${x.feito ? 'opacity:.75' : ''}">${esc(x.c)}</div><div class="small" style="color:#BFDBFE">${esc(x.h)} · ${esc(x.t)}</div></div></div>`).join('') || '<p class="empty" style="color:#BFDBFE">Nada na agenda de hoje.</p>'}</div>
+   <div class="grid2">${[['Semana', `${hm2(e.semana?.minFeitos || 0)} de ${hm2(e.semana?.minPrevistos || 0)}`], ['Blocos da semana', `${e.semana?.feitos || 0} de ${e.semana?.previstos || 0}`], ['Teoria do cronograma', `${e.progresso?.pct ?? 0}%`], ['Erros para revisar', `${e.erros?.revisarHoje ?? 0} hoje · ${e.erros?.revisarAmanha ?? 0} amanhã`]].map(([a, b]) => `<div style="background:rgba(255,255,255,.12);border-radius:8px;padding:10px"><div class="small" style="color:#BFDBFE">${a}</div><b style="font-size:16px;font-weight:500">${esc(b)}</b></div>`).join('')}</div>
+   ${link}`;
+}
+
 // ---------- telas ----------
 const V = {};
 V.hoje = () => {
@@ -249,7 +263,7 @@ V.hoje = () => {
   const est = d.estudo || {}; const caixaItens = caixa().itens.filter(x => !x.del && !x.feito);
   const pr = d.prioridades; const feitas = pr.filter(p => p.texto && p.feito).length;
   const gastoHoje = gastosMes(monthOf(t)).filter(l => l.data === t).reduce((a, l) => a + l.valor, 0);
-  const habFeitos = c.habitos.filter(x => d.habitos?.[x.id]).length;
+  const habFeitos = habs().filter(x => d.habitos?.[x.id]).length;
   return banner(ola, dateLong(t)) + `<main class="wrap">
   <section class="card"><div class="row"><h2>Check-in</h2><span class="small">do relógio</span></div>
    <div class="grid2"><label class="field">Dormiu às<input type="time" data-bind="checkin.dormiu" value="${esc(d.checkin.dormiu || '')}"></label>
@@ -267,14 +281,10 @@ V.hoje = () => {
    <a class="tile" href="#dinheiro" style="background:var(--dinheiro)"><span class="small" style="color:#fff">Pode gastar hoje</span><b style="font-size:28px">${li ? brl(Math.max(0, Math.floor(li.porDia))) : '—'}</b><span style="font-size:13px;margin-top:auto">${li ? 'livre: ' + brl(Math.round(li.livre)) : 'Informe o saldo no Dinheiro'}</span></a>
   </div>
 
-  <section class="card" style="background:#174EA6;color:#fff"><div class="row"><span class="label" style="color:#BFDBFE">Estudo de hoje</span><span class="small" style="color:#BFDBFE">PRF</span></div>
-   <label class="row" style="justify-content:flex-start;gap:10px;min-height:40px"><input type="checkbox" data-act="onibus" ${est.onibus ? 'checked' : ''}>Ônibus de manhã: questões e Anki</label>
-   <a class="btn" href="${esc(c.links?.estudos || '#')}" target="_blank" rel="noopener" style="background:#FACC15;color:#1A1400;display:grid;place-items:center;text-decoration:none">Abrir Base PRF</a>
-   <div class="grid2"><label class="field" style="color:#BFDBFE">Tempo à noite<input type="text" data-bind="estudo.tempo" value="${esc(est.tempo || '')}" placeholder="1h20"></label>
-   <label class="field" style="color:#BFDBFE">Acertos<input type="text" data-bind="estudo.acertos" value="${esc(est.acertos || '')}" placeholder="18 de 20"></label></div></section>
+  <section class="card" style="background:#174EA6;color:#fff">${estudoCard(t)}</section>
 
-  <section class="card"><div class="row"><h2>Hábitos</h2><span class="small">${habFeitos} de ${c.habitos.length} hoje</span></div>
-   ${c.habitos.map(x => { const on = d.habitos?.[x.id]; return `<button class="chip ${on ? 'on' : ''}" data-act="habito" data-id="${x.id}" style="display:flex;justify-content:space-between;align-items:center;min-height:50px;border-radius:8px;text-align:left"><span>${on ? '✓ ' : ''}${esc(x.nome)}</span><span style="font-size:13px">${streak(x.id)} ${streak(x.id) === 1 ? 'dia' : 'dias'}</span></button>`; }).join('') || '<p class="empty">Nenhum hábito. Adicione em Ajustes.</p>'}</section>
+  <section class="card"><div class="row"><h2>Hábitos</h2><span class="small">${habFeitos} de ${habs().length} hoje</span></div>
+   ${habs().map(x => { const on = d.habitos?.[x.id]; return `<button class="chip ${on ? 'on' : ''}" data-act="habito" data-id="${x.id}" style="display:flex;justify-content:space-between;align-items:center;min-height:50px;border-radius:8px;text-align:left"><span>${on ? '✓ ' : ''}${esc(x.nome)}</span><span style="font-size:13px">${streak(x.id)} ${streak(x.id) === 1 ? 'dia' : 'dias'}</span></button>`; }).join('') || '<p class="empty">Nenhum hábito. Adicione em Ajustes.</p>'}</section>
 
   <section class="card"><h2>Caixa de entrada</h2>
    <form class="row" data-form="caixa"><input type="text" name="t" placeholder="Ideia, tarefa, lembrete…" aria-label="Novo item"><button class="btn small">Anotar</button></form>
@@ -282,7 +292,7 @@ V.hoje = () => {
 
   <section class="card dark"><div class="row"><span class="label">Noite</span><span class="small">a partir das 18h</span></div><h2>Que bem fiz hoje?</h2>
    <textarea data-bind="noite.texto" placeholder="O que valeu o dia" style="background:#111827;color:#fff;border-color:#374151">${esc(d.noite?.texto || '')}</textarea>
-   ${d.noite?.fechado ? `<div class="grid2">${[['Prioridades', `${feitas} de ${pr.filter(p => p.texto).length}`], ['Hábitos', `${habFeitos} de ${c.habitos.length}`], ['Estudo', est.tempo || '—'], ['Gastou hoje', brl(gastoHoje)]].map(([a, b]) => `<div style="background:rgba(255,255,255,.1);border-radius:8px;padding:10px"><div class="small">${a}</div><b style="font-size:17px">${esc(b)}</b></div>`).join('')}</div>
+   ${d.noite?.fechado ? `<div class="grid2">${[['Prioridades', `${feitas} de ${pr.filter(p => p.texto).length}`], ['Hábitos', `${habFeitos} de ${habs().length}`], ['Estudo', (() => { const xs = estudo()?.agenda?.[t] || []; return xs.length ? `${xs.filter(x => x.feito).length} de ${xs.length} blocos` : '—'; })()], ['Gastou hoje', brl(gastoHoje)]].map(([a, b]) => `<div style="background:rgba(255,255,255,.1);border-radius:8px;padding:10px"><div class="small">${a}</div><b style="font-size:17px">${esc(b)}</b></div>`).join('')}</div>
    <p style="margin:0;color:#BBF7D0;font-weight:500">Dia fechado${pr.some(p => p.texto && !p.feito) ? ' · o que faltou vai para amanhã' : ''}</p>` : `<button class="btn light" data-act="fechar-dia">Fechar o dia</button>`}</section>
   ${helpBtn('hoje', 'do seu dia')}</main>`;
 };
@@ -379,6 +389,7 @@ V.dinheiro = sub => {
 const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 function metaPct(mt) {
   if (mt.tipo === 'dividas') { const dv = dividas(); const tot = dv.restante + dv.pago; const p = tot ? dv.pago / tot * 100 : 0; return {p, txt: `${brl(Math.round(dv.restante))} faltam${dv.conhecido ? '' : ' (estimativa)'}`}; }
+  if (mt.tipo === 'estudo') { const p = estudo()?.progresso; return {p: p?.pct || 0, txt: p ? `${p.teoriaFeitos} de ${p.teoriaTotal} blocos de teoria` : 'aguardando o Base PRF'}; }
   if (mt.tipo === 'treino') { const n = treinosSemana(); return {p: n / 5 * 100, txt: `${n} de 5 treinos nesta semana`}; }
   const p = mt.alvo ? (mt.atual || 0) / mt.alvo * 100 : 0; return {p, txt: mt.unidade === 'R$' ? `${brl(mt.atual || 0)} de ${brl(mt.alvo)}` : `${mt.atual || 0}${mt.unidade || ''} de ${mt.alvo}${mt.unidade || ''}`};
 }
@@ -466,7 +477,7 @@ document.addEventListener('click', e => {
       const ex = dr.ex.map(x => ({n: x.n, carga: x.carga === '' ? null : x.carga, reps: x.reps === '' ? null : x.reps, feito: x.feito}));
       if (!ex.some(x => x.feito || x.carga != null)) { toast('Marque ou preencha pelo menos um exercício.'); return; }
       treino().registros.push({id: uid('r'), data: t, treino: k, nome: tr.nome, ex, sobra: dr.sobra, cansaco: dr.cansaco, u: Date.now()});
-      save(P.treino, `treino: ${tr.nome}`); const h = c.habitos.find(x => /trein/i.test(x.nome)); if (h) { d().habitos[h.id] = true; saveDia(t, 'hoje: hábitos'); }
+      save(P.treino, `treino: ${tr.nome}`); const h = habs().find(x => /trein/i.test(x.nome)); if (h) { d().habitos[h.id] = true; saveDia(t, 'hoje: hábitos'); }
       delete state.draft[k]; toast('Treino registrado'); render(); },
     filtro: () => { state.filtro = b.dataset.v; render(); },
     mais: () => { state.mais = true; render(); },
@@ -503,7 +514,7 @@ document.addEventListener('submit', async e => {
 // ---------- início ----------
 async function loadAll(force) {
   const m = monthOf(today()), mPrev = monthOf(addDays(today().slice(0, 8) + '01', -1));
-  await Promise.all([fetchFile(P.cfg, DEF_CFG), fetchFile(P.treino, DEF_TREINO), fetchFile(P.caixa, {itens: []}), fetchFile(P.dias(m), {dias: {}}), fetchFile(P.dias(mPrev), {dias: {}}), fetchFile(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []})]);
+  await Promise.all([fetchFile(P.cfg, DEF_CFG), fetchFile(P.treino, DEF_TREINO), fetchFile(P.caixa, {itens: []}), fetchFile(P.estudo, null), fetchFile(P.dias(m), {dias: {}}), fetchFile(P.dias(mPrev), {dias: {}}), fetchFile(P.fin(m), {saldoConta: null, faturaAberta: null, lancamentos: []})]);
   setSync(conn() ? 'ok' : 'local', conn() ? 'Sincronizado' : 'Só neste aparelho: conecte em Ajustes');
   render(); pushAll();
 }
